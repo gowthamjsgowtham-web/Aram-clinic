@@ -177,3 +177,6 @@ footer .brand-mark span{background:#62d0c6}
 
 .brand-logo{width:44px;height:44px;object-fit:contain;border-radius:50%}
 footer .brand-logo{width:42px;height:42px}
+.form-message.is-success{color:var(--teal-dark);font-weight:600}
+.form-message.is-error{color:#b42318;font-weight:600}
+form button:disabled{opacity:.7;cursor:not-allowed;transform:none;box-shadow:none}

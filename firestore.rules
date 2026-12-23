@@ -1,0 +1,186 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures:
+//
+// Collection: appointments
+// Document ID: auto-generated via addDoc(collection(db, "appointments"), ...)
+// Fields:
+//   - name: string (required, trimmed length >= 2, raw length 2..100) - Patient full name
+//   - phone: string (required, length 7..25, digits/spaces/+/-( ) only, >= 1 digit) - Contact phone number
+//   - service: string (required, enum: 'General Consultation' | 'Health Checkup' | 'Laboratory Test' | 'Other') - Requested service
+//   - preferredDate: string (required, "" or YYYY-MM-DD, length <= 10) - Optional preferred appointment date
+//   - status: string (required, strictly 'pending' on create) - Appointment workflow status
+//   - createdAt: timestamp (required, must equal request.time, immutable) - Server-assigned submission timestamp
+//
+// Access Model (Current):
+//   - Public website visitors can ONLY create new appointment documents
+//     that pass strict schema and value validation (anonymous drop-box pattern).
+//   - All client reads (get/list), updates, and deletes are DENIED to protect
+//     patient PII (names, phone numbers, and requested medical services).
+//   - Clinic staff currently view and manage appointments directly in the
+//     Firebase Console, which bypasses Firestore Security Rules.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated (reserved for future admin panel)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (reserved for future user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create (reserved for future use)
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure UID field is not modified on update (reserved for future use)
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist on the incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate the incoming document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate immutable fields have not changed on update (reserved for future staff updates)
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate phone number format (digits, spaces, +, -, parentheses; 7..25 chars; at least 1 digit)
+    function isValidPhone(phone) {
+      return phone is string &&
+             phone.size() >= 7 &&
+             phone.size() <= 25 &&
+             phone.matches('^[0-9+() -]{7,25}$') &&
+             phone.matches('.*[0-9].*');
+    }
+
+    // Validate requested clinic service against the exact #appointmentForm <select> options
+    function isValidService(serviceName) {
+      return serviceName is string &&
+             serviceName in [
+               'General Consultation',
+               'Health Checkup',
+               'Laboratory Test',
+               'Other'
+             ];
+    }
+
+    // Validate preferredDate is empty string or YYYY-MM-DD format (max 10 chars).
+    // NOTE: Regex validates format and month/day bounds (01-12, 01-31) only,
+    // not calendar logic such as Feb 30/31. Use a timestamp field if strict
+    // calendar validation is required in the future.
+    function isValidAppointmentDate(dateStr) {
+      return dateStr is string &&
+             dateStr.size() <= 10 &&
+             (dateStr == '' ||
+              dateStr.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Strict validator for publicly submitted appointment requests
+    function isValidAppointmentCreate(data) {
+      let allowedFields = [
+        'name',
+        'phone',
+        'service',
+        'preferredDate',
+        'status',
+        'createdAt'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             data.name is string &&
+             data.name.size() >= 2 &&
+             data.name.size() <= 100 &&
+             data.name.trim().size() >= 2 &&
+             isValidPhone(data.phone) &&
+             isValidService(data['service']) &&
+             isValidAppointmentDate(data.preferredDate) &&
+             data.status is string &&
+             data.status == 'pending' &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    // ===============================================================
+    // Appointments Collection (Public Write-Only Drop-Box)
+    // ===============================================================
+
+    match /appointments/{appointmentId} {
+      // Strictly deny all client reads, updates, and deletes to protect patient PII.
+      // Clinic staff manage appointments through the Firebase Console.
+      allow read, update, delete: if false;
+
+      // Allow anonymous patients to submit strictly validated appointment requests.
+      // Client must send serverTimestamp() for createdAt and 'pending' for status.
+      allow create: if isValidAppointmentCreate(request.resource.data);
+
+      // ---------------------------------------------------------------
+      // How to enable authenticated staff access for a future admin panel:
+      //
+      // 1. Set a trusted custom claim on each staff account via the
+      //    Firebase Admin SDK (NEVER store roles in client-writable docs):
+      //      admin.auth().setCustomUserClaims(uid, { role: 'staff' });
+      //    (Or restrict to a single verified staff account email.)
+      //
+      // 2. Add a helper function above:
+      //      function isStaff() {
+      //        return isAuthenticated() &&
+      //               request.auth.token.role == 'staff' &&
+      //               request.auth.token.email_verified == true;
+      //      }
+      //
+      // 3. Replace `allow read, update, delete: if false;` with:
+      //      allow read: if isStaff();
+      //      allow update: if isStaff() &&
+      //                       isValidAppointmentUpdate(request.resource.data) &&
+      //                       areImmutableFieldsUnchanged(['createdAt']) &&
+      //                       isValidStatusTransition(resource.data.status, request.resource.data.status);
+      //      allow delete: if isStaff();
+      //
+      //    Where `isValidAppointmentUpdate(data)` mirrors `isValidAppointmentCreate(data)`
+      //    except it allows staff workflow statuses (e.g., ['pending', 'confirmed',
+      //    'completed', 'cancelled']) and does not require `data.createdAt == request.time`
+      //    (because `areImmutableFieldsUnchanged(['createdAt'])` preserves the original).
+      //    And `isValidStatusTransition(prev, next)` enforces allowed state transitions
+      //    (e.g., pending -> confirmed/cancelled, confirmed -> completed/cancelled).
+      // ---------------------------------------------------------------
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
