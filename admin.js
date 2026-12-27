@@ -13,35 +13,60 @@ import {
   orderBy,
   onSnapshot,
   doc,
+  getDoc,
+  setDoc,
   updateDoc,
   deleteDoc,
+  serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { firebaseConfig, isFirebaseConfigured } from './firebase-config.js?v=3';
 
-// Keep in sync with `isStaff()` inside firestore.rules.
-// Security is enforced server-side by Firestore Rules, not this client list.
-const ALLOWED_STAFF_EMAILS = new Set([
-  'aramclinic92@gmail.com',
-]);
+// Clinic Owner email — matches `isClinicOwner()` in firestore.rules.
+// Only this verified Google account sees the Staff Access & Approvals panel.
+const OWNER_EMAIL = 'aramclinic92@gmail.com';
 
 const STATUSES = ['pending', 'confirmed', 'completed', 'cancelled'];
 const SERVICES = ['General Consultation', 'Health Checkup', 'Laboratory Test', 'Other'];
+const STAFF_ROLES = ['Doctor', 'Receptionist', 'Nurse', 'Lab Staff', 'Admin Staff'];
+const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const PHONE_PATTERN = /^[0-9+() -]{7,25}$/;
 const TIMEZONE = 'Asia/Kolkata';
 
 const els = {
   loadingView: document.getElementById('loadingView'),
   loginView: document.getElementById('loginView'),
+  requestView: document.getElementById('requestView'),
   dashboardView: document.getElementById('dashboardView'),
   loginError: document.getElementById('loginError'),
   googleSignInBtn: document.getElementById('googleSignInBtn'),
   signOutBtn: document.getElementById('signOutBtn'),
+
+  // Request view elements
+  requestUserEmail: document.getElementById('requestUserEmail'),
+  requestPendingBanner: document.getElementById('requestPendingBanner'),
+  requestPendingText: document.getElementById('requestPendingText'),
+  requestFormWrap: document.getElementById('requestFormWrap'),
+  staffRequestForm: document.getElementById('staffRequestForm'),
+  reqName: document.getElementById('reqName'),
+  reqRole: document.getElementById('reqRole'),
+  reqPhone: document.getElementById('reqPhone'),
+  submitRequestBtn: document.getElementById('submitRequestBtn'),
+  requestError: document.getElementById('requestError'),
+  checkApprovalBtn: document.getElementById('checkApprovalBtn'),
+  requestSignOutBtn: document.getElementById('requestSignOutBtn'),
+  requestFormSignOutBtn: document.getElementById('requestFormSignOutBtn'),
+
+  // Header & banner
   userAvatar: document.getElementById('userAvatar'),
   userName: document.getElementById('userName'),
   userEmail: document.getElementById('userEmail'),
+  userRoleBadge: document.getElementById('userRoleBadge'),
   welcomeName: document.getElementById('welcomeName'),
   todayDate: document.getElementById('todayDate'),
   bannerSummary: document.getElementById('bannerSummary'),
   liveBadge: document.getElementById('liveBadge'),
+
+  // KPIs & charts
   kpiTotal: document.getElementById('kpiTotal'),
   kpiPending: document.getElementById('kpiPending'),
   kpiConfirmed: document.getElementById('kpiConfirmed'),
@@ -49,6 +74,8 @@ const els = {
   kpiCancelled: document.getElementById('kpiCancelled'),
   kpiToday: document.getElementById('kpiToday'),
   chartCenterTotal: document.getElementById('chartCenterTotal'),
+
+  // Appointments table
   filteredCount: document.getElementById('filteredCount'),
   searchInput: document.getElementById('searchInput'),
   serviceFilter: document.getElementById('serviceFilter'),
@@ -58,7 +85,25 @@ const els = {
   tableError: document.getElementById('tableError'),
   exportXlsxBtn: document.getElementById('exportXlsxBtn'),
   exportCsvBtn: document.getElementById('exportCsvBtn'),
+
+  // Owner-only Staff panel
+  staffPanel: document.getElementById('staffPanel'),
+  staffCount: document.getElementById('staffCount'),
+  pendingReqBadge: document.getElementById('pendingReqBadge'),
+  staffError: document.getElementById('staffError'),
+  addStaffForm: document.getElementById('addStaffForm'),
+  staffNameInput: document.getElementById('staffNameInput'),
+  staffEmailInput: document.getElementById('staffEmailInput'),
+  staffRoleInput: document.getElementById('staffRoleInput'),
+  addStaffBtn: document.getElementById('addStaffBtn'),
+  pendingRequestsWrap: document.getElementById('pendingRequestsWrap'),
+  pendingRequestsList: document.getElementById('pendingRequestsList'),
+  staffBody: document.getElementById('staffBody'),
+  staffEmptyState: document.getElementById('staffEmptyState'),
+
+  // Shared confirmation modal & toasts
   deleteModal: document.getElementById('deleteModal'),
+  deleteModalTitle: document.getElementById('deleteModalTitle'),
   deleteModalText: document.getElementById('deleteModalText'),
   cancelDeleteBtn: document.getElementById('cancelDeleteBtn'),
   confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
@@ -66,9 +111,14 @@ const els = {
 };
 
 let allAppointments = [];
+let allStaff = [];
+let allStaffRequests = [];
 let activeStatus = 'all';
-let unsubscribeSnapshot = null;
-let pendingDeleteId = null;
+let unsubscribeAppointments = null;
+let unsubscribeStaff = null;
+let unsubscribeRequests = null;
+let pendingDelete = null; // { type: 'appointment' | 'staff', id: string, label: string }
+let currentUser = null;
 let statusChart = null;
 let serviceChart = null;
 let trendChart = null;
@@ -78,12 +128,18 @@ function showToast(text, type = '') {
   toast.className = 'toast' + (type ? ` is-${type}` : '');
   toast.textContent = text;
   els.toastStack.appendChild(toast);
-  setTimeout(() => toast.remove(), 3200);
+  setTimeout(() => toast.remove(), 3400);
 }
 
 function showError(el, text) {
   el.textContent = text;
   el.hidden = !text;
+}
+
+function clearSubscriptions() {
+  if (unsubscribeAppointments) { unsubscribeAppointments(); unsubscribeAppointments = null; }
+  if (unsubscribeStaff) { unsubscribeStaff(); unsubscribeStaff = null; }
+  if (unsubscribeRequests) { unsubscribeRequests(); unsubscribeRequests = null; }
 }
 
 function formatDateIST(timestamp) {
@@ -143,6 +199,7 @@ function makeRefCode(id) {
 function setView(viewName) {
   els.loadingView.hidden = viewName !== 'loading';
   els.loginView.hidden = viewName !== 'login';
+  els.requestView.hidden = viewName !== 'request';
   els.dashboardView.hidden = viewName !== 'dashboard';
 }
 
@@ -168,6 +225,12 @@ if (!isFirebaseConfigured()) {
   provider.setCustomParameters({ prompt: 'select_account' });
 
   updateTodayLabel();
+
+  async function doSignOut() {
+    clearSubscriptions();
+    await signOut(auth);
+    showToast('Signed out safely.');
+  }
 
   els.googleSignInBtn.addEventListener('click', async () => {
     showError(els.loginError, '');
@@ -195,56 +258,174 @@ if (!isFirebaseConfigured()) {
     }
   });
 
-  els.signOutBtn.addEventListener('click', async () => {
-    if (unsubscribeSnapshot) {
-      unsubscribeSnapshot();
-      unsubscribeSnapshot = null;
-    }
-    await signOut(auth);
-    showToast('Signed out safely.');
-  });
+  els.signOutBtn.addEventListener('click', doSignOut);
+  els.requestSignOutBtn.addEventListener('click', doSignOut);
+  els.requestFormSignOutBtn.addEventListener('click', doSignOut);
 
-  onAuthStateChanged(auth, async (user) => {
-    if (!user) {
-      if (unsubscribeSnapshot) {
-        unsubscribeSnapshot();
-        unsubscribeSnapshot = null;
-      }
-      allAppointments = [];
-      setView('login');
-      return;
-    }
-
+  async function evaluateUserAccess(user) {
     const email = (user.email || '').toLowerCase();
-    if (!user.emailVerified || !ALLOWED_STAFF_EMAILS.has(email)) {
+    if (!user.emailVerified || !email) {
       await signOut(auth);
       setView('login');
-      showError(
-        els.loginError,
-        `Access denied for ${email || 'this account'}. Only authorized Aram Clinic staff accounts can access this portal.`
-      );
+      showError(els.loginError, 'Please sign in with a verified Google email address.');
       return;
     }
 
-    // Populate user badge
+    const isOwner = email === OWNER_EMAIL;
+    let roleLabel = isOwner ? 'Owner' : '';
+
+    if (!isOwner) {
+      try {
+        const staffSnap = await getDoc(doc(db, 'staff', email));
+        if (staffSnap.exists()) {
+          roleLabel = staffSnap.data().role || 'Staff';
+        }
+      } catch (err) {
+        console.error('Staff verification error:', err);
+        setView('login');
+        showError(
+          els.loginError,
+          'Could not verify staff access. Please make sure the latest firestore.rules is published in Firebase Console.'
+        );
+        return;
+      }
+    }
+
+    if (!isOwner && !roleLabel) {
+      // Signed-in Google user is not approved yet — show Request Staff Access view
+      await showRequestAccessView(user, email);
+      return;
+    }
+
+    // Authorized Owner or Staff!
     const displayName = user.displayName || 'Clinic Staff';
     els.userName.textContent = displayName;
     els.userEmail.textContent = email;
     els.welcomeName.textContent = displayName.split(' ')[0];
+    els.userRoleBadge.textContent = roleLabel;
+    els.userRoleBadge.classList.toggle('is-owner', isOwner);
     if (user.photoURL) {
       els.userAvatar.src = user.photoURL;
     }
 
+    els.staffPanel.hidden = !isOwner;
     setView('dashboard');
-    subscribeToAppointments(db);
+    subscribeToAppointments();
+    if (isOwner) {
+      subscribeToStaffManagement();
+    }
+  }
+
+  async function showRequestAccessView(user, email) {
+    clearSubscriptions();
+    setView('request');
+    els.requestUserEmail.textContent = email;
+    els.reqName.value = user.displayName || '';
+    showError(els.requestError, '');
+    els.requestPendingBanner.hidden = true;
+    els.requestFormWrap.hidden = false;
+
+    try {
+      const reqSnap = await getDoc(doc(db, 'staffRequests', email));
+      if (reqSnap.exists()) {
+        const reqData = reqSnap.data();
+        if (reqData.status === 'pending') {
+          els.requestFormWrap.hidden = true;
+          els.requestPendingBanner.hidden = false;
+          els.requestPendingText.textContent = `Your request as ${reqData.role || 'Staff'} (${email}) is waiting for approval from ${OWNER_EMAIL}. Once approved, click "Check Approval Status" below.`;
+        } else if (reqData.status === 'rejected') {
+          showError(
+            els.requestError,
+            `Your previous request was declined by ${OWNER_EMAIL}. Please contact the clinic owner directly if you need access.`
+          );
+          els.submitRequestBtn.disabled = true;
+        }
+      }
+    } catch (err) {
+      console.warn('Could not check existing request:', err);
+    }
+  }
+
+  els.checkApprovalBtn.addEventListener('click', async () => {
+    if (!currentUser) return;
+    els.checkApprovalBtn.disabled = true;
+    els.checkApprovalBtn.textContent = 'Checking…';
+    try {
+      await evaluateUserAccess(currentUser);
+    } finally {
+      els.checkApprovalBtn.disabled = false;
+      els.checkApprovalBtn.textContent = 'Check Approval Status';
+    }
   });
 
-  function subscribeToAppointments(dbInstance) {
-    if (unsubscribeSnapshot) unsubscribeSnapshot();
+  els.staffRequestForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!currentUser) return;
+    showError(els.requestError, '');
+
+    const email = (currentUser.email || '').toLowerCase();
+    const name = els.reqName.value.trim();
+    const role = els.reqRole.value;
+    const phone = els.reqPhone.value.trim();
+
+    if (name.length < 2 || name.length > 100) {
+      showError(els.requestError, 'Please enter your full name (2–100 characters).');
+      return;
+    }
+    if (!STAFF_ROLES.includes(role)) {
+      showError(els.requestError, 'Please choose a valid role.');
+      return;
+    }
+    if (phone !== '' && (!PHONE_PATTERN.test(phone) || !/[0-9]/.test(phone))) {
+      showError(els.requestError, 'Please enter a valid phone number or leave it blank.');
+      return;
+    }
+
+    els.submitRequestBtn.disabled = true;
+    els.submitRequestBtn.textContent = 'Sending Request…';
+    try {
+      await setDoc(doc(db, 'staffRequests', email), {
+        email,
+        name,
+        role,
+        phone,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+      });
+      els.requestFormWrap.hidden = true;
+      els.requestPendingBanner.hidden = false;
+      els.requestPendingText.textContent = `Your request as ${role} (${email}) has been sent to ${OWNER_EMAIL}. Once approved, click "Check Approval Status" below.`;
+      showToast('Access request sent to clinic owner!', 'success');
+    } catch (err) {
+      console.error('Failed to send staff request:', err);
+      const detail = err?.code === 'permission-denied'
+        ? 'Permission denied — please ask the owner to publish the latest firestore.rules.'
+        : 'Could not send request. Please try again.';
+      showError(els.requestError, detail);
+      els.submitRequestBtn.disabled = false;
+      els.submitRequestBtn.textContent = 'Send Request to Owner →';
+    }
+  });
+
+  onAuthStateChanged(auth, async (user) => {
+    currentUser = user;
+    if (!user) {
+      clearSubscriptions();
+      allAppointments = [];
+      allStaff = [];
+      allStaffRequests = [];
+      setView('login');
+      return;
+    }
+    await evaluateUserAccess(user);
+  });
+
+  function subscribeToAppointments() {
+    if (unsubscribeAppointments) unsubscribeAppointments();
     showError(els.tableError, '');
 
-    const q = query(collection(dbInstance, 'appointments'), orderBy('createdAt', 'desc'));
-    unsubscribeSnapshot = onSnapshot(
+    const q = query(collection(db, 'appointments'), orderBy('createdAt', 'desc'));
+    unsubscribeAppointments = onSnapshot(
       q,
       (snapshot) => {
         els.liveBadge.classList.remove('is-offline');
@@ -262,11 +443,221 @@ if (!isFirebaseConfigured()) {
         els.liveBadge.lastChild.textContent = ' Disconnected';
         const detail =
           error?.code === 'permission-denied'
-            ? 'Permission denied by Firestore Rules. Make sure the updated firestore.rules is published in Firebase Console.'
+            ? 'Permission denied by Firestore Rules. Make sure the latest firestore.rules is published in Firebase Console.'
             : 'Unable to load appointments right now. Check your internet connection and refresh.';
         showError(els.tableError, detail);
       }
     );
+  }
+
+  function subscribeToStaffManagement() {
+    if (unsubscribeStaff) unsubscribeStaff();
+    if (unsubscribeRequests) unsubscribeRequests();
+    showError(els.staffError, '');
+
+    const staffQ = query(collection(db, 'staff'), orderBy('createdAt', 'desc'));
+    unsubscribeStaff = onSnapshot(
+      staffQ,
+      (snapshot) => {
+        allStaff = snapshot.docs.map((snap) => ({ id: snap.id, ...snap.data() }));
+        renderStaffPanel();
+      },
+      (err) => {
+        console.error('Staff list error:', err);
+        showError(els.staffError, 'Could not load staff list. Make sure the latest firestore.rules is published in Firebase Console.');
+      }
+    );
+
+    const reqQ = query(collection(db, 'staffRequests'), orderBy('createdAt', 'desc'));
+    unsubscribeRequests = onSnapshot(
+      reqQ,
+      (snapshot) => {
+        allStaffRequests = snapshot.docs.map((snap) => ({ id: snap.id, ...snap.data() }));
+        renderStaffPanel();
+      },
+      (err) => {
+        console.warn('Staff requests error:', err);
+      }
+    );
+  }
+
+  els.addStaffForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    showError(els.staffError, '');
+
+    const name = els.staffNameInput.value.trim();
+    const email = els.staffEmailInput.value.trim().toLowerCase();
+    const role = els.staffRoleInput.value;
+
+    if (name.length < 2 || name.length > 100) {
+      showError(els.staffError, 'Please enter a valid staff name (2–100 characters).');
+      return;
+    }
+    if (!EMAIL_PATTERN.test(email) || email.length > 120) {
+      showError(els.staffError, 'Please enter a valid Gmail address.');
+      return;
+    }
+    if (email === OWNER_EMAIL) {
+      showError(els.staffError, `${OWNER_EMAIL} is already the permanent Clinic Owner.`);
+      return;
+    }
+    if (!STAFF_ROLES.includes(role)) {
+      showError(els.staffError, 'Please select a valid role.');
+      return;
+    }
+
+    els.addStaffBtn.disabled = true;
+    els.addStaffBtn.textContent = 'Adding…';
+    try {
+      await setDoc(doc(db, 'staff', email), {
+        email,
+        name,
+        role,
+        addedBy: OWNER_EMAIL,
+        createdAt: serverTimestamp(),
+      });
+      els.addStaffForm.reset();
+      showToast(`Authorized ${name} (${email}) as ${role}.`, 'success');
+    } catch (err) {
+      console.error('Failed to add staff:', err);
+      const detail = err?.code === 'permission-denied'
+        ? 'Permission denied — publish the updated firestore.rules in Firebase Console.'
+        : 'Could not add staff account. Please try again.';
+      showError(els.staffError, detail);
+    } finally {
+      els.addStaffBtn.disabled = false;
+      els.addStaffBtn.textContent = '+ Add Staff';
+    }
+  });
+
+  async function approveRequest(req) {
+    try {
+      await setDoc(doc(db, 'staff', req.email), {
+        email: req.email,
+        name: req.name,
+        role: STAFF_ROLES.includes(req.role) ? req.role : 'Receptionist',
+        addedBy: OWNER_EMAIL,
+        createdAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'staffRequests', req.id), { status: 'approved' });
+      showToast(`Approved ${req.name} (${req.email}).`, 'success');
+    } catch (err) {
+      console.error('Failed to approve request:', err);
+      showToast('Could not approve request. Check Firestore rules.', 'error');
+    }
+  }
+
+  async function rejectRequest(req) {
+    try {
+      await updateDoc(doc(db, 'staffRequests', req.id), { status: 'rejected' });
+      showToast(`Declined request from ${req.email}.`);
+    } catch (err) {
+      console.error('Failed to reject request:', err);
+      showToast('Could not decline request.', 'error');
+    }
+  }
+
+  function renderStaffPanel() {
+    // 1. Pending access requests
+    const pending = allStaffRequests.filter((r) => r.status === 'pending');
+    els.pendingReqBadge.hidden = pending.length === 0;
+    els.pendingReqBadge.textContent = `${pending.length} pending`;
+    els.pendingRequestsWrap.hidden = pending.length === 0;
+    els.pendingRequestsList.textContent = '';
+
+    for (const req of pending) {
+      const card = document.createElement('div');
+      card.className = 'pending-item';
+
+      const info = document.createElement('div');
+      info.className = 'pending-info';
+      const strong = document.createElement('strong');
+      strong.textContent = `${req.name || 'Staff'} · ${req.role || 'Staff'}`;
+      const small = document.createElement('small');
+      small.textContent = req.phone ? `${req.email} · ${req.phone}` : req.email;
+      info.append(strong, small);
+
+      const btns = document.createElement('div');
+      btns.className = 'pending-btns';
+      const approveBtn = document.createElement('button');
+      approveBtn.type = 'button';
+      approveBtn.className = 'btn btn-approve';
+      approveBtn.textContent = 'Approve';
+      approveBtn.addEventListener('click', () => approveRequest(req));
+
+      const rejectBtn = document.createElement('button');
+      rejectBtn.type = 'button';
+      rejectBtn.className = 'btn btn-reject';
+      rejectBtn.textContent = 'Decline';
+      rejectBtn.addEventListener('click', () => rejectRequest(req));
+
+      btns.append(approveBtn, rejectBtn);
+      card.append(info, btns);
+      els.pendingRequestsList.appendChild(card);
+    }
+
+    // 2. Authorized staff table (+ permanent Owner row)
+    els.staffCount.textContent = String(allStaff.length + 1);
+    els.staffBody.textContent = '';
+
+    const ownerTr = document.createElement('tr');
+    const oName = document.createElement('td');
+    oName.className = 'patient-name';
+    oName.textContent = 'Clinic Owner';
+    const oEmail = document.createElement('td');
+    oEmail.textContent = OWNER_EMAIL;
+    const oRole = document.createElement('td');
+    const oPill = document.createElement('span');
+    oPill.className = 'owner-pill';
+    oPill.textContent = 'Owner';
+    oRole.appendChild(oPill);
+    const oAdded = document.createElement('td');
+    oAdded.className = 'muted-cell';
+    oAdded.textContent = 'Permanent';
+    const oAction = document.createElement('td');
+    oAction.className = 'muted-cell';
+    oAction.textContent = '—';
+    ownerTr.append(oName, oEmail, oRole, oAdded, oAction);
+    els.staffBody.appendChild(ownerTr);
+
+    els.staffEmptyState.hidden = allStaff.length > 0;
+
+    for (const st of allStaff) {
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td');
+      tdName.className = 'patient-name';
+      tdName.textContent = st.name || '—';
+
+      const tdEmail = document.createElement('td');
+      tdEmail.textContent = st.email || st.id;
+
+      const tdRole = document.createElement('td');
+      const badge = document.createElement('span');
+      badge.className = 'service-badge';
+      badge.textContent = st.role || 'Staff';
+      tdRole.appendChild(badge);
+
+      const tdAdded = document.createElement('td');
+      tdAdded.className = 'muted-cell';
+      tdAdded.textContent = formatDateIST(st.createdAt);
+
+      const tdAct = document.createElement('td');
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn-icon-del';
+      delBtn.title = 'Revoke staff access';
+      delBtn.setAttribute('aria-label', `Revoke access for ${st.email}`);
+      delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"/></svg>';
+      delBtn.addEventListener('click', () => openDeleteModal({
+        type: 'staff',
+        id: st.id,
+        label: `${st.name || st.email} (${st.email})`,
+      }));
+      tdAct.appendChild(delBtn);
+
+      tr.append(tdName, tdEmail, tdRole, tdAdded, tdAct);
+      els.staffBody.appendChild(tr);
+    }
   }
 
   async function handleStatusChange(docId, newStatus, selectEl) {
@@ -284,14 +675,22 @@ if (!isFirebaseConfigured()) {
     }
   }
 
-  function openDeleteModal(appt) {
-    pendingDeleteId = appt.id;
-    els.deleteModalText.textContent = `Permanently delete ${makeRefCode(appt.id)} (${appt.name || 'Patient'}) from Firestore? This cannot be undone.`;
+  function openDeleteModal(target) {
+    pendingDelete = target;
+    if (target.type === 'staff') {
+      els.deleteModalTitle.textContent = 'Revoke staff access?';
+      els.deleteModalText.textContent = `Remove ${target.label} from authorized staff? They will immediately lose access to patient appointments.`;
+      els.confirmDeleteBtn.textContent = 'Revoke Access';
+    } else {
+      els.deleteModalTitle.textContent = 'Delete appointment?';
+      els.deleteModalText.textContent = `Permanently delete ${target.label} from Firestore? This cannot be undone.`;
+      els.confirmDeleteBtn.textContent = 'Delete Record';
+    }
     els.deleteModal.hidden = false;
   }
 
   function closeDeleteModal() {
-    pendingDeleteId = null;
+    pendingDelete = null;
     els.deleteModal.hidden = true;
   }
 
@@ -304,16 +703,21 @@ if (!isFirebaseConfigured()) {
   });
 
   els.confirmDeleteBtn.addEventListener('click', async () => {
-    if (!pendingDeleteId) return;
-    const idToDelete = pendingDeleteId;
+    if (!pendingDelete) return;
+    const target = pendingDelete;
     els.confirmDeleteBtn.disabled = true;
     try {
-      await deleteDoc(doc(db, 'appointments', idToDelete));
-      showToast(`Deleted ${makeRefCode(idToDelete)}.`, 'success');
+      if (target.type === 'staff') {
+        await deleteDoc(doc(db, 'staff', target.id));
+        showToast(`Revoked access for ${target.id}.`, 'success');
+      } else {
+        await deleteDoc(doc(db, 'appointments', target.id));
+        showToast(`Deleted ${makeRefCode(target.id)}.`, 'success');
+      }
       closeDeleteModal();
     } catch (err) {
-      console.error('Failed to delete appointment:', err);
-      showToast('Could not delete record. Check Firestore rules.', 'error');
+      console.error('Delete failed:', err);
+      showToast('Action failed. Check Firestore rules.', 'error');
     } finally {
       els.confirmDeleteBtn.disabled = false;
     }
@@ -400,7 +804,6 @@ if (!isFirebaseConfigured()) {
       (svc) => allAppointments.filter((a) => a.service === svc).length
     );
 
-    // Last 7 days trend (IST)
     const dayKeys = [];
     const dayLabels = [];
     for (let i = 6; i >= 0; i--) {
@@ -422,7 +825,6 @@ if (!isFirebaseConfigured()) {
       }
     }
     const trendData = dayKeys.map((k) => dayCounts.get(k) || 0);
-
     const commonFont = { family: '"DM Sans", sans-serif' };
 
     if (!statusChart) {
@@ -533,19 +935,16 @@ if (!isFirebaseConfigured()) {
       const tr = document.createElement('tr');
       const status = STATUSES.includes(appt.status) ? appt.status : 'pending';
 
-      // Ref ID
       const tdRef = document.createElement('td');
       const refChip = document.createElement('span');
       refChip.className = 'ref-chip';
       refChip.textContent = makeRefCode(appt.id);
       tdRef.appendChild(refChip);
 
-      // Name
       const tdName = document.createElement('td');
       tdName.className = 'patient-name';
       tdName.textContent = appt.name || '—';
 
-      // Phone
       const tdPhone = document.createElement('td');
       const phoneStr = String(appt.phone || '').trim();
       if (phoneStr) {
@@ -558,24 +957,20 @@ if (!isFirebaseConfigured()) {
         tdPhone.textContent = '—';
       }
 
-      // Service
       const tdService = document.createElement('td');
       const svcBadge = document.createElement('span');
       svcBadge.className = 'service-badge';
       svcBadge.textContent = appt.service || '—';
       tdService.appendChild(svcBadge);
 
-      // Preferred Date
       const tdDate = document.createElement('td');
       tdDate.className = 'muted-cell';
       tdDate.textContent = appt.preferredDate || 'Not specified';
 
-      // Submitted
       const tdCreated = document.createElement('td');
       tdCreated.className = 'muted-cell';
       tdCreated.textContent = formatDateIST(appt.createdAt);
 
-      // Status select
       const tdStatus = document.createElement('td');
       const select = document.createElement('select');
       select.className = `status-select st-${status}`;
@@ -590,7 +985,6 @@ if (!isFirebaseConfigured()) {
       select.addEventListener('change', () => handleStatusChange(appt.id, select.value, select));
       tdStatus.appendChild(select);
 
-      // Action (delete)
       const tdAction = document.createElement('td');
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
@@ -598,7 +992,11 @@ if (!isFirebaseConfigured()) {
       delBtn.title = 'Delete appointment';
       delBtn.setAttribute('aria-label', `Delete appointment ${makeRefCode(appt.id)}`);
       delBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"/></svg>';
-      delBtn.addEventListener('click', () => openDeleteModal(appt));
+      delBtn.addEventListener('click', () => openDeleteModal({
+        type: 'appointment',
+        id: appt.id,
+        label: `${makeRefCode(appt.id)} (${appt.name || 'Patient'})`,
+      }));
       tdAction.appendChild(delBtn);
 
       tr.append(tdRef, tdName, tdPhone, tdService, tdDate, tdCreated, tdStatus, tdAction);
@@ -608,7 +1006,6 @@ if (!isFirebaseConfigured()) {
     els.appointmentsBody.appendChild(fragment);
   }
 
-  // Filters & search
   els.searchInput.addEventListener('input', renderTable);
   els.serviceFilter.addEventListener('change', renderTable);
   els.sortSelect.addEventListener('change', renderTable);
@@ -621,7 +1018,6 @@ if (!isFirebaseConfigured()) {
     });
   });
 
-  // Export helpers
   function buildExportRows({ neutralizeFormulas }) {
     const rows = getFilteredAppointments();
     const wrap = neutralizeFormulas ? safeSpreadsheetText : (v) => String(v ?? '');
@@ -642,7 +1038,6 @@ if (!isFirebaseConfigured()) {
   }
 
   els.exportXlsxBtn.addEventListener('click', () => {
-    // SheetJS stores cell values as literal string cells (t: 's'), so no leading apostrophe is needed.
     const data = buildExportRows({ neutralizeFormulas: false });
     if (data.length === 0) {
       showToast('No appointments to export.', 'error');
