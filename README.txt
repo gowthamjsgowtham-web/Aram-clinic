@@ -13,9 +13,12 @@ to Google Sheets (exportable to Excel `.xlsx`).
 ## Project Files
 
 ### 1. Live Website Files (upload these to GitHub / Vercel)
-- `index.html`               — Page structure and appointment form (`script.js?v=3`)
+- `index.html`               — Page structure and appointment form (`script.js?v=3`, Staff Login link in footer)
 - `styles.css`               — Layout, theme, responsive breakpoints, form states
 - `script.js`                — UI interactions, validation, Firestore save, Sheets mirror
+- `admin.html`               — Protected Staff Portal (Google Sign-In, live analytics, status updates, Excel/CSV export)
+- `admin.css`                — Staff Portal login graphics & dashboard styles
+- `admin.js`                 — Firebase Auth, live Firestore table, Chart.js graphs & SheetJS `.xlsx` export
 - `firebase-config.js`       — Public Firebase config & Google Sheets webhook URL
 - `assets/aram-clinic-logo.png`
 - `assets/doctor-1.png`      — Dr. D. Nandhini Devi (M.B.B.S., MEM)
