@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="admin.css?v=2" />
+  <link rel="stylesheet" href="admin.css?v=3" />
 </head>
 <body>
   <!-- Auth check splash -->
@@ -136,6 +136,63 @@
     </main>
   </section>
 
+  <!-- Request Staff Access View (for signed-in Google users not yet approved) -->
+  <section id="requestView" class="request-shell" hidden>
+    <div class="request-card">
+      <div class="request-brand">
+        <img src="assets/aram-clinic-logo.png" alt="Aram Clinic logo" />
+        <div><strong>Aram</strong><span>CLINIC</span></div>
+      </div>
+
+      <div id="requestPendingBanner" class="request-status" hidden>
+        <div class="status-ico-pending">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        </div>
+        <h2>Approval Pending</h2>
+        <p id="requestPendingText">Your access request has been sent to <strong>aramclinic92@gmail.com</strong>. Once approved, refresh this page to open the dashboard.</p>
+        <div class="request-actions">
+          <button id="checkApprovalBtn" class="btn btn-excel" type="button">Check Approval Status</button>
+          <button id="requestSignOutBtn" class="btn btn-outline-sm" type="button">Sign Out</button>
+        </div>
+      </div>
+
+      <div id="requestFormWrap">
+        <div class="lock-emblem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M19 8v6M22 11h-6"/>
+          </svg>
+        </div>
+        <h2>Request Staff Access</h2>
+        <p class="login-sub">Signed in as <strong id="requestUserEmail"></strong>. Get permission from <strong>aramclinic92@gmail.com</strong> before accessing patient appointments.</p>
+
+        <div id="requestError" class="alert-error" role="alert" hidden></div>
+
+        <form id="staffRequestForm" class="req-form">
+          <label>Full Name
+            <input id="reqName" type="text" required minlength="2" maxlength="100" placeholder="Your full name" />
+          </label>
+          <label>Role at Clinic
+            <select id="reqRole" required>
+              <option value="Doctor">Doctor</option>
+              <option value="Receptionist" selected>Receptionist</option>
+              <option value="Nurse">Nurse</option>
+              <option value="Lab Staff">Lab Staff</option>
+              <option value="Admin Staff">Admin Staff</option>
+            </select>
+          </label>
+          <label>Phone (optional)
+            <input id="reqPhone" type="tel" maxlength="25" placeholder="+91 98765 43210" />
+          </label>
+          <button id="submitRequestBtn" class="btn btn-teal-full" type="submit">Send Request to Owner →</button>
+        </form>
+
+        <button id="requestFormSignOutBtn" class="back-link btn-link-reset" type="button">Sign out &amp; switch account</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Authenticated Staff Dashboard -->
   <div id="dashboardView" class="dashboard" hidden>
     <header class="topbar">
@@ -161,6 +218,7 @@
             <strong id="userName">Staff</strong>
             <small id="userEmail"></small>
           </div>
+          <span id="userRoleBadge" class="role-badge">Staff</span>
         </div>
         <button id="signOutBtn" class="btn btn-outline-sm" type="button">Sign Out</button>
       </div>
@@ -332,6 +390,71 @@
           <p>Try clearing your search or status filter, or wait for new patient bookings to arrive live.</p>
         </div>
       </section>
+
+      <!-- Owner-Only Staff Management Panel (visible ONLY to aramclinic92@gmail.com) -->
+      <section id="staffPanel" class="table-card staff-panel" aria-label="Staff management" hidden>
+        <div class="table-head">
+          <div>
+            <h2>
+              Staff Access &amp; Approvals
+              <span id="staffCount" class="count-pill">0</span>
+              <span id="pendingReqBadge" class="req-badge" hidden>0 pending</span>
+            </h2>
+            <p class="table-sub">Owner-only control panel (<strong>aramclinic92@gmail.com</strong>). Add verified Google staff emails, approve incoming requests, or revoke access anytime.</p>
+          </div>
+        </div>
+
+        <div id="staffError" class="alert-error table-alert" role="alert" hidden></div>
+
+        <!-- Add Staff Form -->
+        <form id="addStaffForm" class="add-staff-form">
+          <div class="field">
+            <label for="staffNameInput">Full Name</label>
+            <input id="staffNameInput" type="text" required minlength="2" maxlength="100" placeholder="e.g. Dr. Kavitha S" />
+          </div>
+          <div class="field">
+            <label for="staffEmailInput">Verified Gmail Address</label>
+            <input id="staffEmailInput" type="email" required maxlength="120" placeholder="e.g. doctor@gmail.com" />
+          </div>
+          <div class="field">
+            <label for="staffRoleInput">Role</label>
+            <select id="staffRoleInput" required>
+              <option value="Doctor">Doctor</option>
+              <option value="Receptionist" selected>Receptionist</option>
+              <option value="Nurse">Nurse</option>
+              <option value="Lab Staff">Lab Staff</option>
+              <option value="Admin Staff">Admin Staff</option>
+            </select>
+          </div>
+          <button id="addStaffBtn" class="btn btn-excel btn-add-staff" type="submit">+ Add Staff</button>
+        </form>
+
+        <!-- Pending Requests List -->
+        <div id="pendingRequestsWrap" class="pending-wrap" hidden>
+          <h3 class="subhead">Pending Access Requests</h3>
+          <div id="pendingRequestsList" class="pending-list"></div>
+        </div>
+
+        <!-- Authorized Staff Table -->
+        <h3 class="subhead">Authorized Staff Accounts</h3>
+        <div class="table-scroll">
+          <table class="staff-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Google Email</th>
+                <th>Role</th>
+                <th>Added (IST)</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="staffBody"></tbody>
+          </table>
+        </div>
+        <div id="staffEmptyState" class="empty-state staff-empty" hidden>
+          <p>Only <strong>aramclinic92@gmail.com</strong> (Owner) currently has access. Use the form above to add another staff Gmail.</p>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -358,6 +481,6 @@
   <!-- Chart.js v4 & SheetJS for native .xlsx export -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-  <script type="module" src="admin.js?v=1"></script>
+  <script type="module" src="admin.js?v=2"></script>
 </body>
 </html>
