@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Staff Portal | Aram Clinic</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="admin.css?v=2" />
+</head>
+<body>
+  <!-- Auth check splash -->
+  <div id="loadingView" class="loading-view" role="status" aria-live="polite">
+    <div class="loading-card">
+      <div class="loading-logo-wrap">
+        <img src="assets/aram-clinic-logo.png" alt="Aram Clinic logo" />
+        <span class="pulse-ring"></span>
+      </div>
+      <p>Verifying secure session…</p>
+    </div>
+  </div>
+
+  <!-- Split-screen Staff Login -->
+  <section id="loginView" class="login-shell" hidden>
+    <aside class="login-visual" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+      <div class="orb orb-3"></div>
+      <div class="dot-grid"></div>
+
+      <div class="visual-inner">
+        <div class="visual-brand">
+          <img src="assets/aram-clinic-logo.png" alt="" />
+          <div>
+            <strong>Aram</strong>
+            <span>CLINIC</span>
+          </div>
+        </div>
+
+        <div class="visual-copy">
+          <div class="visual-pill">
+            <span class="dot-live"></span> Secure Staff Command Center
+          </div>
+          <h1>Manage Every Patient Booking <em>In One View.</em></h1>
+          <p>Real-time Firestore sync, live analytics, one-click status updates, and instant Excel exports — protected by verified Google authentication.</p>
+        </div>
+
+        <!-- Decorative ECG Pulse Card -->
+        <div class="pulse-card">
+          <div class="pulse-card-head">
+            <span>Live Clinic Pipeline</span>
+            <span class="pulse-badge">Encrypted</span>
+          </div>
+          <svg class="ecg-svg" viewBox="0 0 420 74" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path class="ecg-track" d="M0 40 H95 L112 22 L128 58 L146 8 L164 66 L180 34 L196 40 H280 L294 26 L308 52 L322 14 L336 60 L350 40 H420" />
+            <path class="ecg-line" d="M0 40 H95 L112 22 L128 58 L146 8 L164 66 L180 34 L196 40 H280 L294 26 L308 52 L322 14 L336 60 L350 40 H420" />
+          </svg>
+          <div class="pulse-metrics">
+            <div><strong>24/7</strong><span>Live Sync</span></div>
+            <div><strong>TLS</strong><span>Rules Locked</span></div>
+            <div><strong>.XLSX</strong><span>1-Click Export</span></div>
+          </div>
+        </div>
+
+        <div class="feature-grid">
+          <div class="feat">
+            <span class="feat-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+            </span>
+            <div><strong>Verified Access</strong><small>Allowlisted staff only</small></div>
+          </div>
+          <div class="feat">
+            <span class="feat-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16"/><path d="M7 15v-5"/><path d="M12 15V6"/><path d="M17 15v-3"/></svg>
+            </span>
+            <div><strong>Visual Insights</strong><small>Live booking charts</small></div>
+          </div>
+          <div class="feat">
+            <span class="feat-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg>
+            </span>
+            <div><strong>Excel Ready</strong><small>.xlsx &amp; .csv download</small></div>
+          </div>
+          <div class="feat">
+            <span class="feat-ico">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+            </span>
+            <div><strong>Instant Updates</strong><small>Real-time status sync</small></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="login-main">
+      <div class="login-card">
+        <div class="login-mobile-brand">
+          <img src="assets/aram-clinic-logo.png" alt="Aram Clinic logo" />
+          <div><strong>Aram</strong><span>CLINIC</span></div>
+        </div>
+
+        <div class="lock-emblem">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="4" y="11" width="16" height="10" rx="3" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            <circle cx="12" cy="16" r="1.2" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+
+        <h2>Staff Sign In</h2>
+        <p class="login-sub">Authorized Aram Clinic staff only. Sign in with your verified Google account to view and manage appointments.</p>
+
+        <div id="loginError" class="alert-error" role="alert" hidden></div>
+
+        <button id="googleSignInBtn" class="btn-google" type="button">
+          <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.94-2.91l-3.88-3c-1.08.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24z"/>
+            <path fill="#FBBC05" d="M5.28 14.29a7.17 7.17 0 0 1 0-4.58v-3.1H1.28a12 12 0 0 0 0 10.78l4-3.1z"/>
+            <path fill="#EA4335" d="M12 4.76c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.87 8.88 4.76 12 4.76z"/>
+          </svg>
+          <span>Continue with Google</span>
+        </button>
+
+        <div class="security-note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span>Protected by Firebase Authentication &amp; Firestore Security Rules. Public accounts cannot access patient records.</span>
+        </div>
+
+        <a class="back-link" href="index.html">← Back to Aram Clinic website</a>
+      </div>
+    </main>
+  </section>
+
+  <!-- Authenticated Staff Dashboard -->
+  <div id="dashboardView" class="dashboard" hidden>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="dash-brand" href="index.html" aria-label="Aram Clinic website">
+          <img src="assets/aram-clinic-logo.png" alt="Aram Clinic logo" />
+          <div>
+            <strong>Aram</strong>
+            <small>CLINIC</small>
+          </div>
+        </a>
+        <span class="portal-tag">Staff Portal</span>
+        <span id="liveBadge" class="live-badge">
+          <span class="dot-live"></span> Live Sync
+        </span>
+      </div>
+
+      <div class="topbar-right">
+        <a class="btn btn-ghost" href="index.html">View Website ↗</a>
+        <div class="user-chip">
+          <img id="userAvatar" class="user-avatar" src="assets/aram-clinic-logo.png" alt="" referrerpolicy="no-referrer" />
+          <div class="user-meta">
+            <strong id="userName">Staff</strong>
+            <small id="userEmail"></small>
+          </div>
+        </div>
+        <button id="signOutBtn" class="btn btn-outline-sm" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="dash-main">
+      <!-- Welcome / Export Banner -->
+      <section class="hero-banner">
+        <div class="banner-orb"></div>
+        <div class="banner-copy">
+          <span id="todayDate" class="banner-date"></span>
+          <h1>Welcome back, <span id="welcomeName">Doctor</span></h1>
+          <p id="bannerSummary">Loading appointment summary from Firestore…</p>
+        </div>
+        <div class="banner-actions">
+          <button id="exportXlsxBtn" class="btn btn-excel" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+            </svg>
+            Download Excel (.xlsx)
+          </button>
+          <button id="exportCsvBtn" class="btn btn-csv" type="button">
+            Export CSV
+          </button>
+        </div>
+      </section>
+
+      <!-- KPI Cards -->
+      <section class="kpi-grid" aria-label="Appointment statistics">
+        <article class="kpi-card">
+          <div class="kpi-ico ico-navy">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="17" rx="3"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>
+          </div>
+          <div><span class="kpi-label">Total Bookings</span><strong id="kpiTotal">0</strong></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-ico ico-amber">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          </div>
+          <div><span class="kpi-label">Pending</span><strong id="kpiPending">0</strong></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-ico ico-teal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
+          </div>
+          <div><span class="kpi-label">Confirmed</span><strong id="kpiConfirmed">0</strong></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-ico ico-green">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 13l4 4L19 7"/></svg>
+          </div>
+          <div><span class="kpi-label">Completed</span><strong id="kpiCompleted">0</strong></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-ico ico-red">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6M9 9l6 6"/></svg>
+          </div>
+          <div><span class="kpi-label">Cancelled</span><strong id="kpiCancelled">0</strong></div>
+        </article>
+        <article class="kpi-card">
+          <div class="kpi-ico ico-sky">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg>
+          </div>
+          <div><span class="kpi-label">Booked Today</span><strong id="kpiToday">0</strong></div>
+        </article>
+      </section>
+
+      <!-- Graphical Analytics -->
+      <section class="charts-grid" aria-label="Appointment analytics charts">
+        <article class="chart-card">
+          <div class="chart-head">
+            <h3>Status Breakdown</h3>
+            <span class="chart-sub">Current distribution</span>
+          </div>
+          <div class="chart-box chart-doughnut">
+            <canvas id="statusChart"></canvas>
+            <div class="doughnut-center">
+              <strong id="chartCenterTotal">0</strong>
+              <span>Total</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="chart-card">
+          <div class="chart-head">
+            <h3>Services Requested</h3>
+            <span class="chart-sub">By appointment type</span>
+          </div>
+          <div class="chart-box">
+            <canvas id="serviceChart"></canvas>
+          </div>
+        </article>
+
+        <article class="chart-card chart-wide">
+          <div class="chart-head">
+            <h3>Last 7 Days Trend</h3>
+            <span class="chart-sub">Daily bookings received (IST)</span>
+          </div>
+          <div class="chart-box">
+            <canvas id="trendChart"></canvas>
+          </div>
+        </article>
+      </section>
+
+      <!-- Appointments Table -->
+      <section class="table-card" aria-label="Appointments list">
+        <div class="table-head">
+          <div>
+            <h2>Appointments <span id="filteredCount" class="count-pill">0</span></h2>
+            <p class="table-sub">Updates save instantly to Firestore. Export downloads your currently filtered view (or all if no filter is set).</p>
+          </div>
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <input id="searchInput" type="search" placeholder="Search name, phone, or #REF…" aria-label="Search appointments" />
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <div class="status-pills" role="group" aria-label="Filter by status">
+            <button class="pill active" data-status="all" type="button">All</button>
+            <button class="pill" data-status="pending" type="button">Pending</button>
+            <button class="pill" data-status="confirmed" type="button">Confirmed</button>
+            <button class="pill" data-status="completed" type="button">Completed</button>
+            <button class="pill" data-status="cancelled" type="button">Cancelled</button>
+          </div>
+
+          <div class="filter-selects">
+            <select id="serviceFilter" aria-label="Filter by service">
+              <option value="all">All Services</option>
+              <option value="General Consultation">General Consultation</option>
+              <option value="Health Checkup">Health Checkup</option>
+              <option value="Laboratory Test">Laboratory Test</option>
+              <option value="Other">Other</option>
+            </select>
+            <select id="sortSelect" aria-label="Sort appointments">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="dateAsc">Preferred date (soonest)</option>
+              <option value="nameAsc">Patient name (A–Z)</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="tableError" class="alert-error table-alert" role="alert" hidden></div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Ref ID</th>
+                <th>Patient Name</th>
+                <th>Phone</th>
+                <th>Service</th>
+                <th>Preferred Date</th>
+                <th>Submitted (IST)</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="appointmentsBody"></tbody>
+          </table>
+        </div>
+
+        <div id="emptyState" class="empty-state" hidden>
+          <div class="empty-ico">📋</div>
+          <h3>No matching appointments</h3>
+          <p>Try clearing your search or status filter, or wait for new patient bookings to arrive live.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="deleteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle" hidden>
+    <div class="modal-card">
+      <div class="modal-ico">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-14"/>
+        </svg>
+      </div>
+      <h3 id="deleteModalTitle">Delete appointment?</h3>
+      <p id="deleteModalText">This will permanently remove the appointment record from Firestore.</p>
+      <div class="modal-actions">
+        <button id="cancelDeleteBtn" class="btn btn-outline-sm" type="button">Cancel</button>
+        <button id="confirmDeleteBtn" class="btn btn-danger" type="button">Delete Record</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- Chart.js v4 & SheetJS for native .xlsx export -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <script type="module" src="admin.js?v=1"></script>
+</body>
+</html>
