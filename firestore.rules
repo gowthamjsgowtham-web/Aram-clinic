@@ -13,16 +13,18 @@ rules_version = '2';
 //   - phone: string (required, length 7..25, digits/spaces/+/-( ) only, >= 1 digit) - Contact phone number
 //   - service: string (required, enum: 'General Consultation' | 'Health Checkup' | 'Laboratory Test' | 'Other') - Requested service
 //   - preferredDate: string (required, "" or YYYY-MM-DD, length <= 10) - Optional preferred appointment date
-//   - status: string (required, strictly 'pending' on create) - Appointment workflow status
-//   - createdAt: timestamp (required, must equal request.time, immutable) - Server-assigned submission timestamp
+//   - status: string (required, strictly 'pending' on create; enum: 'pending' | 'confirmed' | 'completed' | 'cancelled' on update) - Appointment workflow status
+//   - createdAt: timestamp (required, must equal request.time on create, immutable on update) - Server-assigned submission timestamp
 //
-// Access Model (Current):
+// Access Model:
 //   - Public website visitors can ONLY create new appointment documents
 //     that pass strict schema and value validation (anonymous drop-box pattern).
-//   - All client reads (get/list), updates, and deletes are DENIED to protect
-//     patient PII (names, phone numbers, and requested medical services).
-//   - Clinic staff currently view and manage appointments directly in the
-//     Firebase Console, which bypasses Firestore Security Rules.
+//   - Only verified clinic staff accounts listed in isStaff() (signing in
+//     with Google Sign-In via admin.html) can read (get/list), update, and
+//     delete appointments.
+//   - Staff can freely switch between the 4 valid statuses so accidental
+//     dropdown clicks in admin.html can be corrected immediately.
+//   - All other paths are denied by default.
 //
 // ===============================================================
 
@@ -33,7 +35,7 @@ service cloud.firestore {
     // Helper Functions
     // ===============================================================
 
-    // Check if the user is authenticated (reserved for future admin panel)
+    // Check if the user is authenticated
     function isAuthenticated() {
       return request.auth != null;
     }
@@ -55,6 +57,25 @@ service cloud.firestore {
         request.resource.data.uid == resource.data.uid;
     }
 
+    // Check if the signed-in user is an authorized clinic staff member.
+    // To add more staff accounts, append their verified Google email addresses
+    // to the list below (must be lowercase to match Firebase Auth tokens).
+    //
+    // For larger teams, upgrade to Firebase Custom Claims via the Admin SDK
+    // (NEVER store roles in client-writable Firestore documents):
+    //   admin.auth().setCustomUserClaims(uid, { role: 'staff' });
+    // Then check:
+    //   request.auth != null &&
+    //   request.auth.token.email_verified == true &&
+    //   request.auth.token.role == 'staff'
+    function isStaff() {
+      return request.auth != null &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email in [
+               'aramclinic92@gmail.com'
+             ];
+    }
+
     // Validate required fields exist on the incoming document
     function hasRequiredFields(fields) {
       return request.resource.data.keys().hasAll(fields);
@@ -65,7 +86,7 @@ service cloud.firestore {
       return request.resource.data.keys().hasOnly(fields);
     }
 
-    // Validate immutable fields have not changed on update (reserved for future staff updates)
+    // Validate immutable fields have not changed on update
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
@@ -80,6 +101,7 @@ service cloud.firestore {
     }
 
     // Validate requested clinic service against the exact #appointmentForm <select> options
+    // NOTE: Use parameter name `serviceName` (not `service`, which is a reserved keyword).
     function isValidService(serviceName) {
       return serviceName is string &&
              serviceName in [
@@ -99,6 +121,17 @@ service cloud.firestore {
              dateStr.size() <= 10 &&
              (dateStr == '' ||
               dateStr.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'));
+    }
+
+    // Validate appointment workflow status against the allowed enum values
+    function isValidStatus(statusVal) {
+      return statusVal is string &&
+             statusVal in [
+               'pending',
+               'confirmed',
+               'completed',
+               'cancelled'
+             ];
     }
 
     // ===============================================================
@@ -130,49 +163,54 @@ service cloud.firestore {
              data.createdAt == request.time;
     }
 
+    // Strict validator for staff updates from admin.html.
+    // Mirrors create validation while permitting any of the 4 workflow statuses
+    // so staff can revert an accidental status selection. Immutability of
+    // createdAt is enforced in the update rule via areImmutableFieldsUnchanged().
+    function isValidAppointmentUpdate(data) {
+      let allowedFields = [
+        'name',
+        'phone',
+        'service',
+        'preferredDate',
+        'status',
+        'createdAt'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             data.name is string &&
+             data.name.size() >= 2 &&
+             data.name.size() <= 100 &&
+             data.name.trim().size() >= 2 &&
+             isValidPhone(data.phone) &&
+             isValidService(data['service']) &&
+             isValidAppointmentDate(data.preferredDate) &&
+             isValidStatus(data.status) &&
+             data.createdAt is timestamp;
+    }
+
     // ===============================================================
-    // Appointments Collection (Public Write-Only Drop-Box)
+    // Appointments Collection (Public Create / Staff Read, Update, Delete)
     // ===============================================================
 
     match /appointments/{appointmentId} {
-      // Strictly deny all client reads, updates, and deletes to protect patient PII.
-      // Clinic staff manage appointments through the Firebase Console.
-      allow read, update, delete: if false;
-
       // Allow anonymous patients to submit strictly validated appointment requests.
       // Client must send serverTimestamp() for createdAt and 'pending' for status.
       allow create: if isValidAppointmentCreate(request.resource.data);
 
-      // ---------------------------------------------------------------
-      // How to enable authenticated staff access for a future admin panel:
-      //
-      // 1. Set a trusted custom claim on each staff account via the
-      //    Firebase Admin SDK (NEVER store roles in client-writable docs):
-      //      admin.auth().setCustomUserClaims(uid, { role: 'staff' });
-      //    (Or restrict to a single verified staff account email.)
-      //
-      // 2. Add a helper function above:
-      //      function isStaff() {
-      //        return isAuthenticated() &&
-      //               request.auth.token.role == 'staff' &&
-      //               request.auth.token.email_verified == true;
-      //      }
-      //
-      // 3. Replace `allow read, update, delete: if false;` with:
-      //      allow read: if isStaff();
-      //      allow update: if isStaff() &&
-      //                       isValidAppointmentUpdate(request.resource.data) &&
-      //                       areImmutableFieldsUnchanged(['createdAt']) &&
-      //                       isValidStatusTransition(resource.data.status, request.resource.data.status);
-      //      allow delete: if isStaff();
-      //
-      //    Where `isValidAppointmentUpdate(data)` mirrors `isValidAppointmentCreate(data)`
-      //    except it allows staff workflow statuses (e.g., ['pending', 'confirmed',
-      //    'completed', 'cancelled']) and does not require `data.createdAt == request.time`
-      //    (because `areImmutableFieldsUnchanged(['createdAt'])` preserves the original).
-      //    And `isValidStatusTransition(prev, next)` enforces allowed state transitions
-      //    (e.g., pending -> confirmed/cancelled, confirmed -> completed/cancelled).
-      // ---------------------------------------------------------------
+      // Only verified clinic staff can view/list patient appointment requests (PII).
+      allow read: if isStaff();
+
+      // Only verified clinic staff can update appointments; enforce full schema
+      // validation and keep the original createdAt timestamp immutable.
+      // Free transitions between pending, confirmed, completed, and cancelled
+      // are allowed so staff can easily fix accidental dropdown clicks.
+      allow update: if isStaff() &&
+                       isValidAppointmentUpdate(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['createdAt']);
+
+      // Only verified clinic staff can delete appointments.
+      allow delete: if isStaff();
     }
 
     // ===============================================================
