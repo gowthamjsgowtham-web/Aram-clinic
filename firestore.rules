@@ -16,14 +16,39 @@ rules_version = '2';
 //   - status: string (required, strictly 'pending' on create; enum: 'pending' | 'confirmed' | 'completed' | 'cancelled' on update) - Appointment workflow status
 //   - createdAt: timestamp (required, must equal request.time on create, immutable on update) - Server-assigned submission timestamp
 //
+// Collection: staff
+// Document ID: staff member's lowercase email address ({staffEmail})
+// Fields:
+//   - email: string (required, 5..120 chars, lowercase, valid email format, must match {staffEmail}, immutable on update) - Staff Google email
+//   - name: string (required, trimmed length >= 2, raw length 2..100) - Staff full name
+//   - role: string (required, enum: 'Doctor' | 'Receptionist' | 'Nurse' | 'Lab Staff' | 'Admin Staff') - Clinic role label
+//   - addedBy: string (required, must equal 'aramclinic92@gmail.com', immutable on update) - Clinic owner email that granted access
+//   - createdAt: timestamp (required, must equal request.time on create, immutable on update) - Server-assigned addition timestamp
+//
+// Collection: staffRequests
+// Document ID: requester's lowercase email address ({reqEmail})
+// Fields:
+//   - email: string (required, 5..120 chars, lowercase, valid email format, must match {reqEmail}, immutable on update) - Requester Google email
+//   - name: string (required, trimmed length >= 2, raw length 2..100) - Requester full name
+//   - role: string (required, enum: 'Doctor' | 'Receptionist' | 'Nurse' | 'Lab Staff' | 'Admin Staff') - Requested clinic role label
+//   - phone: string (required, "" or valid phone 7..25 chars) - Optional contact phone number
+//   - status: string (required, strictly 'pending' on create; enum: 'pending' | 'approved' | 'rejected' on update) - Request workflow status
+//   - createdAt: timestamp (required, must equal request.time on create, immutable on update) - Server-assigned request timestamp
+//
 // Access Model:
 //   - Public website visitors can ONLY create new appointment documents
 //     that pass strict schema and value validation (anonymous drop-box pattern).
-//   - Only verified clinic staff accounts listed in isStaff() (signing in
-//     with Google Sign-In via admin.html) can read (get/list), update, and
-//     delete appointments.
-//   - Staff can freely switch between the 4 valid statuses so accidental
-//     dropdown clicks in admin.html can be corrected immediately.
+//   - Only the verified clinic owner ('aramclinic92@gmail.com') can manage
+//     /staff (list/create/update/delete) and review /staffRequests
+//     (list/update/delete).
+//   - Verified non-staff users can read (get) only their own /staff/{email}
+//     and /staffRequests/{email} document, and submit a single pending
+//     /staffRequests/{email} document for themselves.
+//   - Authorized clinic staff (the clinic owner or any verified user whose
+//     lowercase email exists in /staff/{email}) can read (get/list), update,
+//     and delete appointments.
+//   - Staff can freely switch between the 4 valid appointment statuses so
+//     accidental dropdown clicks in admin.html can be corrected immediately.
 //   - All other paths are denied by default.
 //
 // ===============================================================
@@ -57,23 +82,27 @@ service cloud.firestore {
         request.resource.data.uid == resource.data.uid;
     }
 
-    // Check if the signed-in user is an authorized clinic staff member.
-    // To add more staff accounts, append their verified Google email addresses
-    // to the list below (must be lowercase to match Firebase Auth tokens).
-    //
-    // For larger teams, upgrade to Firebase Custom Claims via the Admin SDK
-    // (NEVER store roles in client-writable Firestore documents):
-    //   admin.auth().setCustomUserClaims(uid, { role: 'staff' });
-    // Then check:
-    //   request.auth != null &&
-    //   request.auth.token.email_verified == true &&
-    //   request.auth.token.role == 'staff'
+    // Check if the signed-in user has a verified email claim
+    function isVerifiedUser() {
+      return isAuthenticated() &&
+             'email' in request.auth.token &&
+             request.auth.token.email is string &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    // Check if the signed-in user is the clinic owner (bootstrap admin email)
+    function isClinicOwner() {
+      return isVerifiedUser() &&
+             request.auth.token.email.lower() == 'aramclinic92@gmail.com';
+    }
+
+    // Check if the signed-in user is an authorized clinic staff member:
+    // either the clinic owner or a verified account added to /staff/{email}.
     function isStaff() {
-      return request.auth != null &&
-             request.auth.token.email_verified == true &&
-             request.auth.token.email in [
-               'aramclinic92@gmail.com'
-             ];
+      return isClinicOwner() ||
+             (isVerifiedUser() &&
+              exists(/databases/$(database)/documents/staff/$(request.auth.token.email.lower())));
     }
 
     // Validate required fields exist on the incoming document
@@ -98,6 +127,11 @@ service cloud.firestore {
              phone.size() <= 25 &&
              phone.matches('^[0-9+() -]{7,25}$') &&
              phone.matches('.*[0-9].*');
+    }
+
+    // Validate optional phone number (empty string or valid phone format)
+    function isValidOptionalPhone(phone) {
+      return phone is string && (phone == '' || isValidPhone(phone));
     }
 
     // Validate requested clinic service against the exact #appointmentForm <select> options
@@ -132,6 +166,27 @@ service cloud.firestore {
                'completed',
                'cancelled'
              ];
+    }
+
+    // Validate clinic staff role against allowed enum values
+    function isValidStaffRole(roleVal) {
+      return roleVal is string &&
+             roleVal in [
+               'Doctor',
+               'Receptionist',
+               'Nurse',
+               'Lab Staff',
+               'Admin Staff'
+             ];
+    }
+
+    // Validate lowercase staff email format and length bounds
+    function isValidStaffEmail(emailVal) {
+      return emailVal is string &&
+             emailVal.size() >= 5 &&
+             emailVal.size() <= 120 &&
+             emailVal == emailVal.lower() &&
+             emailVal.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
     }
 
     // ===============================================================
@@ -189,6 +244,54 @@ service cloud.firestore {
              data.createdAt is timestamp;
     }
 
+    // Strict validator for owner-managed staff records in /staff/{staffEmail}
+    function isValidStaffDoc(data, docEmail) {
+      let allowedFields = [
+        'email',
+        'name',
+        'role',
+        'addedBy',
+        'createdAt'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             isValidStaffEmail(data.email) &&
+             data.email == docEmail &&
+             data.name is string &&
+             data.name.size() >= 2 &&
+             data.name.size() <= 100 &&
+             data.name.trim().size() >= 2 &&
+             isValidStaffRole(data.role) &&
+             data.addedBy is string &&
+             data.addedBy == 'aramclinic92@gmail.com' &&
+             data.createdAt is timestamp;
+    }
+
+    // Strict validator for staff access requests in /staffRequests/{reqEmail}
+    function isValidStaffRequest(data, reqEmail) {
+      let allowedFields = [
+        'email',
+        'name',
+        'role',
+        'phone',
+        'status',
+        'createdAt'
+      ];
+      return hasRequiredFields(allowedFields) &&
+             hasOnlyAllowedFields(allowedFields) &&
+             isValidStaffEmail(data.email) &&
+             data.email == reqEmail &&
+             data.name is string &&
+             data.name.size() >= 2 &&
+             data.name.size() <= 100 &&
+             data.name.trim().size() >= 2 &&
+             isValidStaffRole(data.role) &&
+             isValidOptionalPhone(data.phone) &&
+             data.status is string &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.createdAt is timestamp;
+    }
+
     // ===============================================================
     // Appointments Collection (Public Create / Staff Read, Update, Delete)
     // ===============================================================
@@ -211,6 +314,62 @@ service cloud.firestore {
 
       // Only verified clinic staff can delete appointments.
       allow delete: if isStaff();
+    }
+
+    // ===============================================================
+    // Staff Collection (Owner-Managed Dynamic Staff Allowlist)
+    // ===============================================================
+
+    match /staff/{staffEmail} {
+      // Clinic owner can get any staff record; verified users can check only their own.
+      allow get: if isClinicOwner() ||
+                    (isVerifiedUser() && request.auth.token.email.lower() == staffEmail);
+
+      // Only the clinic owner can list the staff directory (contains PII emails).
+      allow list: if isClinicOwner();
+
+      // Only the clinic owner can add staff members with server timestamp.
+      allow create: if isClinicOwner() &&
+                       isValidStaffDoc(request.resource.data, staffEmail) &&
+                       request.resource.data.createdAt == request.time;
+
+      // Only the clinic owner can update staff details (immutable createdAt, email, addedBy).
+      allow update: if isClinicOwner() &&
+                       isValidStaffDoc(request.resource.data, staffEmail) &&
+                       areImmutableFieldsUnchanged(['createdAt', 'email', 'addedBy']);
+
+      // Only the clinic owner can remove staff members.
+      allow delete: if isClinicOwner();
+    }
+
+    // ===============================================================
+    // Staff Requests Collection (Self-Create Pending / Owner Manage)
+    // ===============================================================
+
+    match /staffRequests/{reqEmail} {
+      // Clinic owner can get any request; verified users can check only their own.
+      allow get: if isClinicOwner() ||
+                    (isVerifiedUser() && request.auth.token.email.lower() == reqEmail);
+
+      // Only the clinic owner can list incoming staff access requests (contains PII).
+      allow list: if isClinicOwner();
+
+      // Verified non-staff users can submit a single pending access request for themselves.
+      allow create: if isVerifiedUser() &&
+                       request.auth.token.email.lower() == reqEmail &&
+                       !isStaff() &&
+                       isValidStaffRequest(request.resource.data, reqEmail) &&
+                       request.resource.data.status == 'pending' &&
+                       request.resource.data.createdAt == request.time;
+
+      // Only the clinic owner can approve/reject/update requests (immutable createdAt, email).
+      allow update: if isClinicOwner() &&
+                       isValidStaffRequest(request.resource.data, reqEmail) &&
+                       request.resource.data.status in ['pending', 'approved', 'rejected'] &&
+                       areImmutableFieldsUnchanged(['createdAt', 'email']);
+
+      // Only the clinic owner can delete staff access requests.
+      allow delete: if isClinicOwner();
     }
 
     // ===============================================================
